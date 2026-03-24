@@ -1,0 +1,160 @@
+# =============================================================================
+# OWASP Checker MCP Server (Node.js) — Kubernetes Manifests
+# =============================================================================
+# Target: Rancher Desktop (Mac) with dockerd or containerd runtime
+#
+# Deploy:
+#   kubectl apply -f k8s-owasp-checker.yaml
+#
+# Security controls:
+#   - Dedicated namespace with Pod Security Admission (restricted)
+#   - Non-root container (UID 10001), all capabilities dropped
+#   - Read-only root filesystem, seccomp RuntimeDefault
+#   - No automounted K8s API token
+#   - NetworkPolicy: deny ALL ingress + egress
+#   - Resource limits to prevent DoS
+# =============================================================================
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: owasp-mcp
+  labels:
+    app.kubernetes.io/part-of: owasp-checker
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: owasp-mcp-quota
+  namespace: owasp-mcp
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 1Gi
+    limits.cpu: "4"
+    limits.memory: 2Gi
+    pods: "4"
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: owasp-checker-sa
+  namespace: owasp-mcp
+automountServiceAccountToken: false
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: owasp-checker
+  namespace: owasp-mcp
+  labels:
+    app.kubernetes.io/name: owasp-checker
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: security-scanner
+    app.kubernetes.io/runtime: nodejs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: owasp-checker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: owasp-checker
+    spec:
+      serviceAccountName: owasp-checker-sa
+      automountServiceAccountToken: false
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: owasp-checker
+          image: owasp-checker-mcp:1.0.0
+          imagePullPolicy: Never  # Local image
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          volumeMounts:
+            - name: scan-target
+              mountPath: /scan
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+
+          livenessProbe:
+            exec:
+              command: ["node", "-e", "console.log('ok')"]
+            initialDelaySeconds: 3
+            periodSeconds: 30
+            timeoutSeconds: 5
+
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=384 --disable-proto=delete"
+
+      volumes:
+        - name: scan-target
+          hostPath:
+            path: /tmp/scan-target
+            type: DirectoryOrCreate
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+
+      terminationGracePeriodSeconds: 10
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: owasp-checker-netpol
+  namespace: owasp-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: owasp-checker
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress: []
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: owasp-checker-pdb
+  namespace: owasp-mcp
+spec:
+  minAvailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: owasp-checker

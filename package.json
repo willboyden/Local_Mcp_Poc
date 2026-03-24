@@ -1,0 +1,23 @@
+{
+  "name": "owasp-checker-mcp-server",
+  "version": "1.0.0",
+  "description": "Local MCP server that scans codebases for OWASP Top 10:2025 violations",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "@types/node": "^22.12.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
